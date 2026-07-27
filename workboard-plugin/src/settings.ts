@@ -126,7 +126,7 @@ export class WorkBoardSettingTab extends PluginSettingTab {
           await this.plugin.saveSettings();
           // Re-initialize ribbon
           if (value) {
-            this.plugin.addRibbonIcon();
+            this.plugin.addWorkBoardRibbonIcon();
           } else {
             // Could remove ribbon here, but easier to just toggle visibility on reload
           }

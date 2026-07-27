@@ -4,14 +4,13 @@
  * Gestione visuale di progetti, attività e procedure ricorrenti.
  * Local-first, integrato in Obsidian.
  */
-import { Plugin, WorkspaceLeaf, ItemView } from 'obsidian';
-import type { App, TFile } from 'obsidian';
+import { Plugin, WorkspaceLeaf, ItemView, TFile, setIcon } from 'obsidian';
 import { WorkBoardStore } from './store';
 import { WorkBoardRepository } from './persistence/repository';
 import { WorkBoardSettingTab, DEFAULT_SETTINGS, type WorkBoardSettings } from './settings';
 import type {
   Task, Project, Member, Wait, Workspace, Milestone,
-  AppEvent
+  AppEvent, AppState
 } from './types';
 
 // ─── View type constant ─────────────────────────────────────
@@ -45,7 +44,7 @@ export default class WorkBoardPlugin extends Plugin {
 
     // Register ribbon icon
     if (this.settings.showRibbon) {
-      this.addRibbonIcon();
+      this.addWorkBoardRibbonIcon();
     }
 
     // Register commands
@@ -79,13 +78,13 @@ export default class WorkBoardPlugin extends Plugin {
 
   // ─── Ribbon ────────────────────────────────────────────────
 
-  addRibbonIcon(): void {
+  addWorkBoardRibbonIcon(): void {
     // Remove existing if any
     if (this.ribbonIcon) {
       this.ribbonIcon.remove();
     }
 
-    this.ribbonIcon = this.addRibbonIcon(
+    this.ribbonIcon = super.addRibbonIcon(
       'layers',
       'WorkBoard',
       (evt: MouseEvent) => {
@@ -97,7 +96,7 @@ export default class WorkBoardPlugin extends Plugin {
   // ─── View activation ──────────────────────────────────────
 
   async activateView(): Promise<void> {
-    const { workspace } = this.app.workspace;
+    const workspace = this.app.workspace;
 
     // Check if view is already open
     const existing = workspace.getLeavesOfType(WORKBOARD_VIEW_TYPE);
@@ -158,7 +157,7 @@ export default class WorkBoardPlugin extends Plugin {
   registerVaultEvents(): void {
     // Detect external changes to data files
     this.registerEvent(
-      this.app.vault.on('modify', (file: TFile) => {
+      this.app.vault.on('modify', (file) => {
         if (file instanceof TFile && file.path.startsWith(this.settings.dataFolder)) {
           // Schedule a reload if external change detected
           this.store.emitExternalChange(file.path);
@@ -216,7 +215,6 @@ export default class WorkBoardPlugin extends Plugin {
 
 class WorkBoardView extends ItemView {
   plugin: WorkBoardPlugin;
-  private containerEl: HTMLElement | null = null;
 
   constructor(leaf: WorkspaceLeaf, plugin: WorkBoardPlugin) {
     super(leaf);
@@ -255,12 +253,12 @@ class WorkBoardView extends ItemView {
   }
 
   override async onClose(): Promise<void> {
-    this.containerEl = null;
+    this.contentEl.empty();
   }
 
   // ─── Render ────────────────────────────────────────────────
 
-  private render(container: HTMLElement, state: ReturnType<typeof this.plugin.store.currentState>): void {
+  private render(container: HTMLElement, state: Readonly<AppState>): void {
     container.empty();
 
     if (state.loading) {
@@ -283,7 +281,8 @@ class WorkBoardView extends ItemView {
 
   private renderLoading(container: HTMLElement): void {
     container.createDiv({ cls: 'workboard-loading' }, el => {
-      el.createSpan({ text: 'Caricamento WorkBoard...', cls: 'workboard-loading-text' });
+      el.createDiv({ cls: 'workboard-loading-mark' });
+      el.createSpan({ text: 'Sto preparando il tuo spazio di lavoro', cls: 'workboard-loading-text' });
     });
   }
 
@@ -312,7 +311,7 @@ class WorkBoardView extends ItemView {
     });
   }
 
-  private renderHome(container: HTMLElement, state: ReturnType<typeof this.plugin.store.currentState>): void {
+  private renderHome(container: HTMLElement, state: Readonly<AppState>): void {
     const { workspace, tasks, projects, members, waits } = state;
 
     if (!workspace) return;
@@ -320,11 +319,16 @@ class WorkBoardView extends ItemView {
     // ─── Header ──────────────────────────────────────────────
 
     const header = container.createDiv({ cls: 'workboard-header' });
-    header.createEl('h2', { text: 'WorkBoard', cls: 'workboard-title' });
+    const heading = header.createDiv({ cls: 'workboard-heading' });
+    heading.createSpan({ text: 'PANORAMICA', cls: 'workboard-eyebrow' });
+    heading.createEl('h2', { text: workspace.name || 'WorkBoard', cls: 'workboard-title' });
+    heading.createEl('p', { text: this.getGreeting(), cls: 'workboard-subtitle' });
 
     // Quick Add button
     const toolbar = header.createDiv({ cls: 'workboard-toolbar' });
-    toolbar.createEl('button', { text: '➕ Nuova attività', cls: 'mod-cta' }, btn => {
+    toolbar.createEl('button', { cls: 'workboard-primary-button', attr: { 'aria-label': 'Crea una nuova attività' } }, btn => {
+      this.addIcon(btn, 'plus');
+      btn.createSpan({ text: 'Nuova attività' });
       btn.addEventListener('click', () => this.showQuickAdd(container));
     });
 
@@ -337,16 +341,16 @@ class WorkBoardView extends ItemView {
     const blockedTasks = activeTasks.filter(t => t.blocked || t.isWaiting);
     const activeProjects = projects.filter(p => !p.archived);
 
-    this.createStatCard(summary, 'Attività aperte', activeTasks.length.toString());
-    this.createStatCard(summary, 'Scadute', overdueTasks.length.toString(), overdueTasks.length > 0 ? 'workboard-stat-warning' : '');
-    this.createStatCard(summary, 'Bloccate / In attesa', blockedTasks.length.toString(), blockedTasks.length > 0 ? 'workboard-stat-warning' : '');
-    this.createStatCard(summary, 'Progetti attivi', activeProjects.length.toString());
+    this.createStatCard(summary, 'Attività aperte', activeTasks.length.toString(), 'circle-dot');
+    this.createStatCard(summary, 'Scadute', overdueTasks.length.toString(), 'clock-alert', overdueTasks.length > 0 ? 'workboard-stat-warning' : '');
+    this.createStatCard(summary, 'In attesa', blockedTasks.length.toString(), 'pause-circle', blockedTasks.length > 0 ? 'workboard-stat-warning' : '');
+    this.createStatCard(summary, 'Progetti attivi', activeProjects.length.toString(), 'folder-kanban');
 
     // ─── Quick lists ─────────────────────────────────────────
 
     if (overdueTasks.length > 0) {
       const section = container.createDiv({ cls: 'workboard-section' });
-      section.createEl('h3', { text: '⚠️ Attività scadute', cls: 'workboard-section-title' });
+      this.createSectionTitle(section, 'Attività scadute', 'clock-alert', overdueTasks.length);
       const list = section.createDiv({ cls: 'workboard-task-list' });
       for (const task of overdueTasks.slice(0, 10)) {
         this.createTaskItem(list, task, members);
@@ -355,7 +359,7 @@ class WorkBoardView extends ItemView {
 
     if (blockedTasks.length > 0) {
       const section = container.createDiv({ cls: 'workboard-section' });
-      section.createEl('h3', { text: '🔒 Bloccate / In attesa', cls: 'workboard-section-title' });
+      this.createSectionTitle(section, 'Bloccate / In attesa', 'pause-circle', blockedTasks.length);
       const list = section.createDiv({ cls: 'workboard-task-list' });
       for (const task of blockedTasks.slice(0, 10)) {
         this.createTaskItem(list, task, members);
@@ -370,7 +374,7 @@ class WorkBoardView extends ItemView {
 
     if (recentTasks.length > 0) {
       const section = container.createDiv({ cls: 'workboard-section' });
-      section.createEl('h3', { text: '📋 Attività recenti', cls: 'workboard-section-title' });
+      this.createSectionTitle(section, 'Attività recenti', 'list-checks', recentTasks.length);
       const list = section.createDiv({ cls: 'workboard-task-list' });
       for (const task of recentTasks) {
         this.createTaskItem(list, task, members);
@@ -380,24 +384,35 @@ class WorkBoardView extends ItemView {
     // Empty state
     if (activeTasks.length === 0 && activeProjects.length === 0) {
       container.createDiv({ cls: 'workboard-empty-state' }, el => {
+        this.addIcon(el, 'sparkles');
+        el.createEl('h3', { text: 'Tutto libero, per ora' });
         el.createEl('p', { text: 'Nessuna attività al momento.' });
         el.createEl('p', { text: 'Premi "Nuova attività" per iniziare, oppure usa la scorciatoia Ctrl+Shift+W.' });
       });
     }
   }
 
-  private createStatCard(parent: HTMLElement, label: string, value: string, extraClass = ''): void {
+  private createStatCard(parent: HTMLElement, label: string, value: string, icon: string, extraClass = ''): void {
     const card = parent.createDiv({ cls: `workboard-stat ${extraClass}` });
+    const iconEl = card.createSpan({ cls: 'workboard-stat-icon' });
+    this.addIcon(iconEl, icon);
     card.createSpan({ text: value, cls: 'workboard-stat-value' });
     card.createSpan({ text: label, cls: 'workboard-stat-label' });
+  }
+
+  private createSectionTitle(parent: HTMLElement, title: string, icon: string, count: number): void {
+    const heading = parent.createEl('h3', { cls: 'workboard-section-title' });
+    this.addIcon(heading, icon);
+    heading.createSpan({ text: title });
+    heading.createSpan({ text: String(count), cls: 'workboard-section-count' });
   }
 
   private createTaskItem(parent: HTMLElement, task: Task, members: Member[]): void {
     const item = parent.createDiv({ cls: 'workboard-task-item' });
 
     // Status indicator
-    const statusEl = item.createSpan({ cls: `workboard-task-status status-${task.status}` });
-    statusEl.createSpan({ text: this.getStatusIcon(task.status), cls: 'workboard-task-status-icon' });
+    const statusEl = item.createSpan({ cls: `workboard-task-status status-${task.status}`, attr: { title: task.status } });
+    this.addIcon(statusEl, this.getStatusIcon(task.status));
 
     // Title
     const titleEl = item.createSpan({ text: task.title, cls: 'workboard-task-title' });
@@ -429,26 +444,26 @@ class WorkBoardView extends ItemView {
 
   private getStatusIcon(status: string): string {
     switch (status) {
-      case 'inbox': return '📥';
-      case 'to-plan': return '📅';
-      case 'ready': return '⭕';
-      case 'in-progress': return '▶️';
-      case 'waiting': return '⏳';
-      case 'blocked': return '🚫';
-      case 'review': return '👁️';
-      case 'done': return '✅';
-      case 'cancelled': return '❌';
-      case 'archived': return '📦';
-      default: return '⭕';
+      case 'inbox': return 'inbox';
+      case 'to-plan': return 'calendar-clock';
+      case 'ready': return 'circle';
+      case 'in-progress': return 'circle-play';
+      case 'waiting': return 'clock-3';
+      case 'blocked': return 'circle-slash-2';
+      case 'review': return 'eye';
+      case 'done': return 'circle-check';
+      case 'cancelled': return 'circle-x';
+      case 'archived': return 'archive';
+      default: return 'circle';
     }
   }
 
   private getPriorityLabel(priority: string): string {
     switch (priority) {
-      case 'urgent': return '🔴 Urgente';
-      case 'high': return '🟠 Alta';
-      case 'medium': return '🟡 Media';
-      case 'low': return '🟢 Bassa';
+      case 'urgent': return 'Urgente';
+      case 'high': return 'Alta';
+      case 'medium': return 'Media';
+      case 'low': return 'Bassa';
       default: return '';
     }
   }
@@ -492,5 +507,16 @@ class WorkBoardView extends ItemView {
     } catch (err) {
       console.error('[WorkBoard] Quick add failed:', err);
     }
+  }
+
+  private addIcon(parent: HTMLElement, icon: string): void {
+    setIcon(parent, icon);
+  }
+
+  private getGreeting(): string {
+    const hour = new Date().getHours();
+    const moment = hour < 12 ? 'Buongiorno' : hour < 18 ? 'Buon pomeriggio' : 'Buonasera';
+    const name = this.plugin.settings.myName.trim().split(/\s+/)[0];
+    return `${moment}${name ? `, ${name}` : ''}. Ecco cosa richiede attenzione.`;
   }
 }
