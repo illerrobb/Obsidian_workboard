@@ -6,6 +6,7 @@
 
 import { App, PluginSettingTab, Setting } from 'obsidian';
 import type WorkBoardPlugin from './main';
+import type { ArchiveStrategy } from './integrations/projects/project-writer';
 
 export interface WorkBoardSettings {
   dataFolder: string;
@@ -15,6 +16,13 @@ export interface WorkBoardSettings {
   density: 'compact' | 'normal' | 'comfortable';
   showRibbon: boolean;
   quickAddShortcut: string;
+  projectsRoot: string;
+  mainNoteName: string;
+  createTasksNote: boolean;
+  createNotesFolder: boolean;
+  createAttachmentsFolder: boolean;
+  archiveStrategy: ArchiveStrategy;
+  projectTemplate: string;
 }
 
 export const DEFAULT_SETTINGS: WorkBoardSettings = {
@@ -25,6 +33,13 @@ export const DEFAULT_SETTINGS: WorkBoardSettings = {
   density: 'normal',
   showRibbon: true,
   quickAddShortcut: 'Ctrl+Shift+W',
+  projectsRoot: 'Projects',
+  mainNoteName: '{{title}}',
+  createTasksNote: true,
+  createNotesFolder: true,
+  createAttachmentsFolder: true,
+  archiveStrategy: 'archive-folder',
+  projectTemplate: '# {{title}}\n\n',
 };
 
 export class WorkBoardSettingTab extends PluginSettingTab {
@@ -100,6 +115,14 @@ export class WorkBoardSettingTab extends PluginSettingTab {
     // ─── Data ───────────────────────────────────────────────
 
     containerEl.createEl('h3', { text: 'Dati' });
+
+    new Setting(containerEl).setName('Cartella radice progetti').setDesc('Usata per i nuovi progetti; la discovery continua a coprire tutto il vault.').addText(text => text.setValue(this.plugin.settings.projectsRoot).onChange(async value => { this.plugin.settings.projectsRoot = value || 'Projects'; await this.plugin.saveSettings(); }));
+    new Setting(containerEl).setName('Nome nota principale').setDesc('Supporta {{title}} e {{id}}.').addText(text => text.setValue(this.plugin.settings.mainNoteName).onChange(async value => { this.plugin.settings.mainNoteName = value || '{{title}}'; await this.plugin.saveSettings(); }));
+    new Setting(containerEl).setName('Crea Tasks.md').addToggle(toggle => toggle.setValue(this.plugin.settings.createTasksNote).onChange(async value => { this.plugin.settings.createTasksNote = value; await this.plugin.saveSettings(); }));
+    new Setting(containerEl).setName('Crea Notes/').addToggle(toggle => toggle.setValue(this.plugin.settings.createNotesFolder).onChange(async value => { this.plugin.settings.createNotesFolder = value; await this.plugin.saveSettings(); }));
+    new Setting(containerEl).setName('Crea Attachments/').addToggle(toggle => toggle.setValue(this.plugin.settings.createAttachmentsFolder).onChange(async value => { this.plugin.settings.createAttachmentsFolder = value; await this.plugin.saveSettings(); }));
+    new Setting(containerEl).setName('Archiviazione').addDropdown(dropdown => dropdown.addOption('archive-folder', 'Sposta in Projects/Archive').addOption('status-only', 'Solo stato').addOption('none', 'Nessuno spostamento').setValue(this.plugin.settings.archiveStrategy).onChange(async value => { this.plugin.settings.archiveStrategy = value as ArchiveStrategy; await this.plugin.saveSettings(); }));
+    new Setting(containerEl).setName('Template progetto').setDesc('Markdown inserito dopo il frontmatter; supporta {{title}} e {{id}}.').addTextArea(text => text.setValue(this.plugin.settings.projectTemplate).onChange(async value => { this.plugin.settings.projectTemplate = value; await this.plugin.saveSettings(); }));
 
     new Setting(containerEl)
       .setName('Cartella dati')

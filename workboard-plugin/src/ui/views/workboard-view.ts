@@ -56,7 +56,7 @@ export class WorkBoardView extends ItemView {
     header.createEl('button', { text: 'Nuovo progetto', cls: 'mod-cta' }).onclick = () => new ProjectForm(this.app, this.deps.projects, project => this.deps.router.navigate({ name: 'project', projectId: project.id })).open();
     const projects = this.state.projects.filter(project => !project.archived);
     const list = root.createDiv({ cls: 'workboard-project-grid' });
-    projects.forEach(project => { const card = list.createEl('button', { cls: 'workboard-project-card' }); card.createEl('strong', { text: project.title }); card.createSpan({ text: `${project.taskIds.length} attività` }); card.onclick = () => this.deps.router.navigate({ name: 'project', projectId: project.id }); });
+    projects.forEach(project => { const card = list.createEl('button', { cls: 'workboard-project-card' }); card.createEl('strong', { text: project.title }); card.createSpan({ text: `${this.deps.store.getTasksByProject(project.id).length} attività` }); card.onclick = () => this.deps.router.navigate({ name: 'project', projectId: project.id }); });
     if (!projects.length) list.createEl('p', { text: 'Nessun progetto attivo.', cls: 'workboard-muted' });
   }
 

@@ -2,6 +2,8 @@ import { Notice, Plugin, TFile, WorkspaceLeaf } from 'obsidian';
 import { ProjectService } from './application/project-service';
 import { TaskService } from './application/task-service';
 import { WorkBoardRepository } from './persistence/repository';
+import { ProjectDiscovery } from './integrations/projects/project-discovery';
+import { ProjectWriter } from './integrations/projects/project-writer';
 import { DEFAULT_SETTINGS, WorkBoardSettingTab, type WorkBoardSettings } from './settings';
 import { WorkBoardStore } from './store';
 import { ProjectForm } from './ui/components/project-form';
@@ -19,7 +21,9 @@ export default class WorkBoardPlugin extends Plugin {
   override async onload(): Promise<void> {
     await this.loadSettings();
     const repository = new WorkBoardRepository(this.app.vault, this.settings.dataFolder);
-    this.store = new WorkBoardStore(repository);
+    const discovery = new ProjectDiscovery(this.app.vault, this.app.metadataCache);
+    const writer = new ProjectWriter(this.app.vault, this.app.fileManager, this.settings);
+    this.store = new WorkBoardStore(repository, discovery, writer);
     this.projectService = new ProjectService(this.store);
     this.taskService = new TaskService(this.store);
     this.router = new WorkBoardRouter();
@@ -37,7 +41,7 @@ export default class WorkBoardPlugin extends Plugin {
     this.registerCommands();
     this.addSettingTab(new WorkBoardSettingTab(this.app, this));
     this.registerEvent(this.app.vault.on('modify', file => {
-      if (file instanceof TFile && file.path.startsWith(this.settings.dataFolder)) {
+      if (file instanceof TFile && (file.extension === 'md' || file.path.startsWith(this.settings.dataFolder))) {
         this.store.emitExternalChange(file.path);
       }
     }));

@@ -80,7 +80,6 @@ export interface Project {
   progressMode: ProgressMode;
   progress: number;
   milestoneIds: string[];
-  taskIds: string[];
   linkedNotes: NoteLink[];
   sourceTemplateId: string | null;
   archived: boolean;
