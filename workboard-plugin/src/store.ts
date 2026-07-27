@@ -175,9 +175,11 @@ export class WorkBoardStore {
       updatedAt: now,
     };
 
+    const tasks = this.state.tasks.map(existing => ({ ...existing, childIds: [...existing.childIds] }));
+    const projects = this.state.projects.map(existing => ({ ...existing, taskIds: [...existing.taskIds] }));
     // Update parent
     if (task.parentId) {
-      const parent = this.state.tasks.find(t => t.id === task.parentId);
+      const parent = tasks.find(t => t.id === task.parentId);
       if (parent) {
         parent.childIds = [...parent.childIds, task.id];
         parent.updatedAt = now;
@@ -186,15 +188,18 @@ export class WorkBoardStore {
 
     // Update project
     if (task.projectId) {
-      const project = this.state.projects.find(p => p.id === task.projectId);
+      const project = projects.find(p => p.id === task.projectId);
       if (project) {
         project.taskIds = [...project.taskIds, task.id];
         project.updatedAt = now;
       }
     }
 
-    this.state.tasks.push(task);
-    await this.persist('tasks', this.state.tasks);
+    tasks.push(task);
+    await this.repository.saveTasks(tasks);
+    if (task.projectId) await this.repository.saveProjects(projects);
+    this.state.tasks = tasks;
+    this.state.projects = projects;
     this.notify();
     this.emit({ type: 'task-created', taskId: task.id });
 
@@ -202,16 +207,22 @@ export class WorkBoardStore {
   }
 
   async updateTask(taskId: string, changes: Partial<Task>): Promise<Task | null> {
-    const task = this.state.tasks.find(t => t.id === taskId);
-    if (!task) return null;
-
-    Object.assign(task, {
-      ...changes,
+    const current = this.state.tasks.find(t => t.id === taskId);
+    if (!current) return null;
+    const task = { ...current, ...changes,
       updatedAt: Date.now(),
-      version: task.version + 1,
-    });
-
-    await this.persist('tasks', this.state.tasks);
+      version: current.version + 1,
+    };
+    const tasks = this.state.tasks.map(item => item.id === taskId ? task : item);
+    let projects = this.state.projects;
+    if (changes.projectId !== undefined && changes.projectId !== current.projectId) {
+      projects = projects.map(project => ({ ...project, taskIds: project.taskIds.filter(id => id !== taskId) }));
+      if (changes.projectId) projects = projects.map(project => project.id === changes.projectId ? { ...project, taskIds: [...project.taskIds, taskId] } : project);
+    }
+    await this.repository.saveTasks(tasks);
+    if (projects !== this.state.projects) await this.repository.saveProjects(projects);
+    this.state.tasks = tasks;
+    this.state.projects = projects;
     this.notify();
     this.emit({ type: 'task-updated', taskId, changes });
 
@@ -219,33 +230,15 @@ export class WorkBoardStore {
   }
 
   async deleteTask(taskId: string): Promise<void> {
-    const idx = this.state.tasks.findIndex(t => t.id === taskId);
-    if (idx === -1) return;
-
-    const task = this.state.tasks[idx]!;
-
-    // Remove from parent
-    if (task.parentId) {
-      const parent = this.state.tasks.find(t => t.id === task.parentId);
-      if (parent) {
-        parent.childIds = parent.childIds.filter(id => id !== taskId);
-      }
-    }
-
-    // Remove from project
-    if (task.projectId) {
-      const project = this.state.projects.find(p => p.id === task.projectId);
-      if (project) {
-        project.taskIds = project.taskIds.filter(id => id !== taskId);
-      }
-    }
-
-    // Remove children
-    this.state.tasks = this.state.tasks.filter(t => {
-      return t.id !== taskId && t.parentId !== taskId;
-    });
-
-    await this.persist('tasks', this.state.tasks);
+    const task = this.state.tasks.find(t => t.id === taskId);
+    if (!task) return;
+    const tasks = this.state.tasks.filter(t => t.id !== taskId && t.parentId !== taskId)
+      .map(t => t.parentId === task.parentId ? { ...t, childIds: t.childIds.filter(id => id !== taskId) } : t);
+    const projects = this.state.projects.map(project => ({ ...project, taskIds: project.taskIds.filter(id => id !== taskId) }));
+    await this.repository.saveTasks(tasks);
+    if (task.projectId) await this.repository.saveProjects(projects);
+    this.state.tasks = tasks;
+    this.state.projects = projects;
     this.notify();
     this.emit({ type: 'task-deleted', taskId });
   }
@@ -285,8 +278,9 @@ export class WorkBoardStore {
       updatedAt: now,
     };
 
-    this.state.projects.push(project);
-    await this.persist('projects', this.state.projects);
+    const projects = [...this.state.projects, project];
+    await this.repository.saveProjects(projects);
+    this.state.projects = projects;
     this.notify();
     this.emit({ type: 'project-created', projectId: project.id });
 
@@ -294,20 +288,32 @@ export class WorkBoardStore {
   }
 
   async updateProject(projectId: string, changes: Partial<Project>): Promise<Project | null> {
-    const project = this.state.projects.find(p => p.id === projectId);
-    if (!project) return null;
-
-    Object.assign(project, {
-      ...changes,
+    const current = this.state.projects.find(p => p.id === projectId);
+    if (!current) return null;
+    const project = { ...current, ...changes,
       updatedAt: Date.now(),
-      version: project.version + 1,
-    });
-
-    await this.persist('projects', this.state.projects);
+      version: current.version + 1,
+    };
+    const projects = this.state.projects.map(item => item.id === projectId ? project : item);
+    await this.repository.saveProjects(projects);
+    this.state.projects = projects;
     this.notify();
     this.emit({ type: 'project-updated', projectId, changes });
 
     return project;
+  }
+
+  async deleteProject(projectId: string): Promise<void> {
+    if (!this.state.projects.some(project => project.id === projectId)) return;
+    const projects = this.state.projects.filter(project => project.id !== projectId);
+    const tasks = this.state.tasks.map(task => task.projectId === projectId
+      ? { ...task, projectId: null, updatedAt: Date.now(), version: task.version + 1 }
+      : task);
+    await this.repository.saveTasks(tasks);
+    await this.repository.saveProjects(projects);
+    this.state.tasks = tasks;
+    this.state.projects = projects;
+    this.notify();
   }
 
   // ─── Member operations ────────────────────────────────────
@@ -406,6 +412,7 @@ export class WorkBoardStore {
       const message = err instanceof Error ? err.message : 'Errore durante il salvataggio';
       console.error('[WorkBoard] Persist error:', err);
       this.emit({ type: 'error', message });
+      throw err;
     }
   }
 
