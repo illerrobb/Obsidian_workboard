@@ -12,6 +12,8 @@ import type {
 } from './types';
 import { generateId } from './domain/ids';
 import { WorkBoardRepository } from './persistence/repository';
+import { ProjectDiscovery } from './integrations/projects/project-discovery';
+import { ProjectWriter } from './integrations/projects/project-writer';
 
 export class WorkBoardStore {
   private state: AppState;
@@ -19,7 +21,7 @@ export class WorkBoardStore {
   private listeners: Set<(state: AppState) => void> = new Set();
   private eventListeners: Set<EventCallback> = new Set();
 
-  constructor(repository: WorkBoardRepository) {
+  constructor(repository: WorkBoardRepository, private readonly projectDiscovery: ProjectDiscovery, private readonly projectWriter: ProjectWriter) {
     this.repository = repository;
     this.state = this.createEmptyState();
   }
@@ -87,7 +89,7 @@ export class WorkBoardStore {
         waits, areas, customFields, savedViews,
       ] = await Promise.all([
         this.repository.loadTasks(),
-        this.repository.loadProjects(),
+        Promise.resolve(this.projectDiscovery.discover()),
         this.repository.loadMilestones(),
         this.repository.loadMembers(),
         this.repository.loadTemplates(),
@@ -176,7 +178,6 @@ export class WorkBoardStore {
     };
 
     const tasks = this.state.tasks.map(existing => ({ ...existing, childIds: [...existing.childIds] }));
-    const projects = this.state.projects.map(existing => ({ ...existing, taskIds: [...existing.taskIds] }));
     // Update parent
     if (task.parentId) {
       const parent = tasks.find(t => t.id === task.parentId);
@@ -186,20 +187,9 @@ export class WorkBoardStore {
       }
     }
 
-    // Update project
-    if (task.projectId) {
-      const project = projects.find(p => p.id === task.projectId);
-      if (project) {
-        project.taskIds = [...project.taskIds, task.id];
-        project.updatedAt = now;
-      }
-    }
-
     tasks.push(task);
     await this.repository.saveTasks(tasks);
-    if (task.projectId) await this.repository.saveProjects(projects);
     this.state.tasks = tasks;
-    this.state.projects = projects;
     this.notify();
     this.emit({ type: 'task-created', taskId: task.id });
 
@@ -214,15 +204,8 @@ export class WorkBoardStore {
       version: current.version + 1,
     };
     const tasks = this.state.tasks.map(item => item.id === taskId ? task : item);
-    let projects = this.state.projects;
-    if (changes.projectId !== undefined && changes.projectId !== current.projectId) {
-      projects = projects.map(project => ({ ...project, taskIds: project.taskIds.filter(id => id !== taskId) }));
-      if (changes.projectId) projects = projects.map(project => project.id === changes.projectId ? { ...project, taskIds: [...project.taskIds, taskId] } : project);
-    }
     await this.repository.saveTasks(tasks);
-    if (projects !== this.state.projects) await this.repository.saveProjects(projects);
     this.state.tasks = tasks;
-    this.state.projects = projects;
     this.notify();
     this.emit({ type: 'task-updated', taskId, changes });
 
@@ -234,11 +217,8 @@ export class WorkBoardStore {
     if (!task) return;
     const tasks = this.state.tasks.filter(t => t.id !== taskId && t.parentId !== taskId)
       .map(t => t.parentId === task.parentId ? { ...t, childIds: t.childIds.filter(id => id !== taskId) } : t);
-    const projects = this.state.projects.map(project => ({ ...project, taskIds: project.taskIds.filter(id => id !== taskId) }));
     await this.repository.saveTasks(tasks);
-    if (task.projectId) await this.repository.saveProjects(projects);
     this.state.tasks = tasks;
-    this.state.projects = projects;
     this.notify();
     this.emit({ type: 'task-deleted', taskId });
   }
@@ -267,7 +247,6 @@ export class WorkBoardStore {
       progressMode: data.progressMode ?? 'from-children',
       progress: data.progress ?? 0,
       milestoneIds: [],
-      taskIds: [],
       linkedNotes: data.linkedNotes ?? [],
       sourceTemplateId: data.sourceTemplateId ?? null,
       archived: false,
@@ -278,8 +257,9 @@ export class WorkBoardStore {
       updatedAt: now,
     };
 
+    const note = await this.projectWriter.create(project);
+    project.linkedNotes = [{ path: note.path }];
     const projects = [...this.state.projects, project];
-    await this.repository.saveProjects(projects);
     this.state.projects = projects;
     this.notify();
     this.emit({ type: 'project-created', projectId: project.id });
@@ -294,8 +274,11 @@ export class WorkBoardStore {
       updatedAt: Date.now(),
       version: current.version + 1,
     };
+    const note = project.archived && !current.archived
+      ? await this.projectWriter.archive(project)
+      : await this.projectWriter.update(project, current);
+    project.linkedNotes = [{ path: note.path }];
     const projects = this.state.projects.map(item => item.id === projectId ? project : item);
-    await this.repository.saveProjects(projects);
     this.state.projects = projects;
     this.notify();
     this.emit({ type: 'project-updated', projectId, changes });
@@ -304,13 +287,14 @@ export class WorkBoardStore {
   }
 
   async deleteProject(projectId: string): Promise<void> {
-    if (!this.state.projects.some(project => project.id === projectId)) return;
+    const project = this.state.projects.find(item => item.id === projectId);
+    if (!project) return;
     const projects = this.state.projects.filter(project => project.id !== projectId);
     const tasks = this.state.tasks.map(task => task.projectId === projectId
       ? { ...task, projectId: null, updatedAt: Date.now(), version: task.version + 1 }
       : task);
     await this.repository.saveTasks(tasks);
-    await this.repository.saveProjects(projects);
+    await this.projectWriter.delete(project);
     this.state.tasks = tasks;
     this.state.projects = projects;
     this.notify();
@@ -397,7 +381,7 @@ export class WorkBoardStore {
     try {
       switch (entityType) {
         case 'tasks': await this.repository.saveTasks(records as Task[]); break;
-        case 'projects': await this.repository.saveProjects(records as Project[]); break;
+        case 'projects': break; // Project notes are persisted individually by ProjectWriter.
         case 'milestones': await this.repository.saveMilestones(records as Milestone[]); break;
         case 'members': await this.repository.saveMembers(records as Member[]); break;
         case 'workflows': await this.repository.saveWorkflows(records as Workflow[]); break;

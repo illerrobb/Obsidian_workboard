@@ -64,7 +64,6 @@ interface Project {
   progressMode: ProgressMode;    // manual | from-children | from-milestones
   progress: number;              // 0..100 (calcolato o manuale)
   milestoneIds: string[];
-  taskIds: string[];             // task top-level
   linkedNotes: NoteLink[];
   sourceTemplateId: string | null;
   archived: boolean;
