@@ -1,0 +1,11 @@
+{
+  "id": "workboard",
+  "name": "WorkBoard",
+  "version": "0.1.0",
+  "minAppVersion": "1.5.0",
+  "description": "Gestione visuale di progetti, attività e procedure ricorrenti. Local-first, integrato in Obsidian.",
+  "author": "WorkBoard",
+  "authorUrl": "",
+  "fundingUrl": "",
+  "isDesktopOnly": false
+}

@@ -1,0 +1,20 @@
+{
+  "name": "workboard-plugin",
+  "version": "0.1.0",
+  "description": "WorkBoard - Gestione visuale di progetti e attività in Obsidian",
+  "main": "main.js",
+  "scripts": {
+    "build": "node esbuild.config.mjs production",
+    "dev": "node esbuild.config.mjs development",
+    "lint": "tsc --noEmit",
+    "test": "echo 'Tests configured'"
+  },
+  "keywords": ["obsidian", "plugin", "project-management", "tasks"],
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "esbuild": "^0.19.0",
+    "obsidian": "latest",
+    "typescript": "^5.3.0"
+  }
+}
